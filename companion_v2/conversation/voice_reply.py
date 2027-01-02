@@ -2264,7 +2264,44 @@ def eligible(policy, *, input_text, kind, batch_id, primary_mention=False, allow
                 return False
     if policy.matches_voice_scene(input_text):
         return True
+    if _explicit_voice_demand(policy, input_text, primary_mention, turn_intent_bundle):
+        return True
     return policy.passes_voice_probability(kind, batch_id, primary_trigger=primary_trigger)
+
+
+def _explicit_voice_demand(policy, input_text, primary_mention=False, turn_intent_bundle=None):
+    """用户是否明确要求语音（强需求，应跳过 daily 弱概率抽签）。
+
+    1) 优先用判断模型（Laya 意图路由）的 media_request 结论；
+    2) 模型未给出结论时回落到 is_explicit_voice_request / 内置关键词兜底。
+    """
+    try:
+        bundle = coerce_turn_intent_bundle(turn_intent_bundle)
+        if (bundle is not None and bundle.is_laya_bundle
+                and bundle.has_head("media_request")):
+            request = bundle.media_request
+            if request in ("voice", "voice_sing"):
+                return True
+            if request == "text_only":
+                return False
+    except Exception:
+        pass
+    try:
+        from .multimodal_gate import is_explicit_voice_request
+        if is_explicit_voice_request(
+                input_text, policy=policy, primary_mention=primary_mention,
+                turn_intent_bundle=turn_intent_bundle):
+            return True
+    except Exception:
+        pass
+    try:
+        text = (input_text or "").casefold()
+        if not text:
+            return False
+        words = policy.keywords() or ("语音", "说给我听", "念给我听", "读给我听", "voice", "tts")
+        return any(word in text for word in words)
+    except Exception:
+        return False
 
 
 _SLOW_SPEECH_CUES = re.compile(
